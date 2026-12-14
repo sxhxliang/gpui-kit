@@ -1,3 +1,4 @@
+extern crate gpui_kit as gpui;
 use std::rc::Rc;
 
 use gpui_kit::assets::Assets;
@@ -283,7 +284,7 @@ impl BrushStory {
         )
     }
 
-    fn build_stroke_path(stroke: &Stroke, bounds: &Bounds<Pixels>) -> Option<Path<Pixels>> {
+    fn build_stroke_path(stroke: &Stroke, bounds: &Bounds<Pixels>) -> Option<Path> {
         if stroke.points.len() < 2 {
             return None;
         }

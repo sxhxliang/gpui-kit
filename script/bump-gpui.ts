@@ -88,6 +88,13 @@ const DEPENDENCY_OVERRIDES: Record<
   { package: string; version: string }
 > = {
   reqwest: { package: "gpui-pre-reqwest", version: "0.12.15" },
+  // Keep the schema and platform adapters on the same AccessKit generation.
+  // macOS 0.27.2 fixes SubclassingAdapter teardown when a view is observed
+  // through KVO (AccessKit/accesskit#835).
+  accesskit: { package: "accesskit", version: "0.25.2" },
+  accesskit_macos: { package: "accesskit_macos", version: "0.27.2" },
+  accesskit_unix: { package: "accesskit_unix", version: "0.24.1" },
+  accesskit_windows: { package: "accesskit_windows", version: "0.35.2" },
   // Zed pins a git revision; `test-support` compiles against the crates.io
   // release, which has the `attr-macro` feature Zed enables.
   proptest: { package: "proptest", version: "1" },
@@ -1125,6 +1132,7 @@ function stageWorkspace(
   makeDeclarativeMacrosCrateRelative(staging, crates, zedSha);
   vendorGpuiSourcesForApple(staging, crates, zedSha);
   adaptWgpuRelease(staging, crates, zedSha);
+  adaptAccessKitRelease(staging, crates, zedSha);
   carryLicenseFiles(ws.root, staging, crates);
 
   writeFileSync(
@@ -1468,7 +1476,52 @@ function adaptWgpuRelease(staging: string, crates: Crate[], zedSha: string) {
   logWarn("wgpu: using crates.io 30.0.1 without the unreleased Vulkan surface-drop fix (gfx-rs/wgpu#10230)");
 }
 
+/** Use AccessKit 0.25's name without changing TreeUpdate or TreeId. */
+function rewriteAccessKitSource(source: string): string {
+  return source.replace(/\baccesskit::Tree\b/g, "accesskit::TreeInfo");
+}
+
+function adaptAccessKitRelease(staging: string, crates: Crate[], zedSha: string) {
+  const gpui = crates.find((crate) => crate.name === "gpui");
+  if (gpui === undefined)
+    throw new BumpError("gpui is missing from the staged crate set");
+  for (const file of ["window.rs", "window/a11y.rs"]) {
+    const path = join(staging, gpui.relDir, "src", file);
+    if (!existsSync(path)) continue;
+    const source = readFileSync(path, "utf8");
+    const rewritten = rewriteAccessKitSource(source);
+    if (rewritten !== source)
+      writeFileSync(
+        path,
+        modificationNotice(zedSha, "use AccessKit 0.25's TreeInfo type") + rewritten,
+      );
+  }
+}
+
 function runSelfTest() {
+  const sha = "344bcda0123456789abcdef0123456789abcdef0";
+  const plans: [number, string | undefined, string, boolean][] = [
+    // 2026-12-07: gpui_d3d11 is new, 0.3.15 was cut from an older zed
+    [1, "5b055fa", "0.3.16", false],
+    // a run stopped by the rate limit, re-run on the same zed
+    [3, "344bcda", "0.3.15", true],
+    // nothing missing: next patch
+    [0, "344bcda", "0.3.16", false],
+    // revision unknown: never resume blindly
+    [2, undefined, "0.3.16", false],
+  ];
+  for (const [missing, rev, version, resuming] of plans) {
+    const plan = planVersion("0.3", 15, missing, rev, sha);
+    if (plan.version !== version || plan.resuming !== resuming)
+      throw new BumpError(
+        `self-test planned ${JSON.stringify(plan)} for ${missing} missing at zed@${rev}`,
+      );
+  }
+  const accesskitFixture = "accesskit::TreeUpdate { tree: Some(accesskit::Tree::new(root)), tree_id: accesskit::TreeId::ROOT }";
+  const accesskitExpected = "accesskit::TreeUpdate { tree: Some(accesskit::TreeInfo::new(root)), tree_id: accesskit::TreeId::ROOT }";
+  if (rewriteAccessKitSource(accesskitFixture) !== accesskitExpected ||
+      rewriteAccessKitSource(accesskitExpected) !== accesskitExpected)
+    throw new BumpError("self-test did not adapt AccessKit's tree metadata type");
   const queueFixture = "wgpu::DeviceDescriptor {\n    label: None,\n    default_queue: wgpu::QueueDescriptor::default(),\n}\n";
   const queueExpected = "wgpu::DeviceDescriptor {\n    label: None,\n}\n";
   if (rewriteWgpuSource(queueFixture) !== queueExpected ||
@@ -1492,6 +1545,14 @@ function runSelfTest() {
         dependencies: {
           reqwest: { git: "https://github.com/zed-industries/reqwest.git" },
           proptest: { git: "https://github.com/proptest-rs/proptest" },
+          accesskit: { version: "0.24.0", features: ["enumn"] },
+          accesskit_macos: "0.26.0",
+          accesskit_unix: {
+            version: "0.22",
+            "default-features": false,
+            features: ["tokio"],
+          },
+          accesskit_windows: "0.34",
           wgpu: {
             git: "https://github.com/gfx-rs/wgpu",
             rev: "3b3506ea31154edc04de64debda0e780cba2639c",
@@ -1541,6 +1602,41 @@ function runSelfTest() {
   );
   if (JSON.stringify(generatedWorkspace.workspace.dependencies.wgpu) !== JSON.stringify(wgpu))
     throw new BumpError("self-test changed the wgpu override when generating TOML");
+  const accessibilityFixture: Crate = {
+    ...rendererFixture,
+    relDir: "crates/gpui",
+    name: "gpui",
+    publishedName: "gpui-pre",
+    manifest: {
+      dependencies: { accesskit: { workspace: true } },
+      target: Object.fromEntries(
+        ["macos", "unix", "windows"].map((platform) => [
+          platform === "unix" ? "cfg(unix)" : `cfg(target_os = "${platform}")`,
+          { dependencies: { [`accesskit_${platform}`]: { workspace: true } } },
+        ]),
+      ),
+    },
+  };
+  const accessibilityWorkspace = Bun.TOML.parse(
+    tomlDump(workspaceManifest(dependencyFixture, [accessibilityFixture], "0.3.0")),
+  ).workspace.dependencies;
+  for (const [name, version] of Object.entries({
+    accesskit: "0.25.2",
+    accesskit_macos: "0.27.2",
+    accesskit_unix: "0.24.1",
+    accesskit_windows: "0.35.2",
+  })) {
+    const dependency = accessibilityWorkspace[name];
+    if (dependency?.version !== version || dependency.package !== name)
+      throw new BumpError(`self-test did not upgrade ${name} to ${version}`);
+  }
+  if (
+    JSON.stringify(accessibilityWorkspace.accesskit.features) !== JSON.stringify(["enumn"]) ||
+    accessibilityWorkspace.accesskit_unix["default-features"] !== false ||
+    JSON.stringify(accessibilityWorkspace.accesskit_unix.features) !== JSON.stringify(["tokio"])
+  ) {
+    throw new BumpError("self-test changed AccessKit's schema or runtime features");
+  }
   logSuccess("Dependency override self-test passed");
   const declarativeFixture = [
     "macro_rules! actions {",
@@ -1861,12 +1957,16 @@ async function cratesIoGet(path: string): Promise<Toml | undefined> {
  *
  * The patch number continues from the highest one any of the crates has; if
  * a previous run stopped part-way (the rate limit, a crash) some crates lack
- * that number, and the run resumes at it instead of starting a new one.
- * Yanked versions still occupy their number.
+ * that number, and the run resumes at it instead of starting a new one — but
+ * only when it is still cutting the same Zed revision that version was cut
+ * from. A crate Zed added since (one the snapshot never had) also lacks the
+ * number, and resuming then would publish just that crate and leave every
+ * other one on the old snapshot. Yanked versions still occupy their number.
  */
 async function nextVersion(
   base: string,
   crates: Crate[],
+  zedSha: string,
 ): Promise<{ version: string; resuming: boolean }> {
   const pattern = new RegExp(`^${base.replaceAll(".", "\\.")}\\.(\\d+)$`);
   const numbers = new Map<Crate, Set<number>>();
@@ -1886,12 +1986,47 @@ async function nextVersion(
   const incomplete = crates.filter(
     (crate) => !numbers.get(crate)!.has(highest),
   );
+  let snapshotOf: string | undefined;
   if (incomplete.length > 0) {
-    logInfo(
-      `Resuming ${base}.${highest}: ${incomplete.length} crates are still missing it`,
-    );
-    return { version: `${base}.${highest}`, resuming: true };
+    // gpui itself is in every snapshot, so its description names the
+    // revision the version was cut from even when a run mixed revisions.
+    const holder =
+      crates.find((c) => c.name === "gpui" && numbers.get(c)!.has(highest)) ??
+      crates.find((c) => numbers.get(c)!.has(highest))!;
+    const detail = await cratesIoGet(`${holder.publishedName}/${base}.${highest}`);
+    snapshotOf = snapshotRev(String(detail?.version?.description ?? ""));
   }
+  const plan = planVersion(base, highest, incomplete.length, snapshotOf, zedSha);
+  if (plan.resuming)
+    logInfo(
+      `Resuming ${plan.version}: ${incomplete.length} crates are still missing it`,
+    );
+  else if (incomplete.length > 0)
+    logInfo(
+      `${base}.${highest} was cut from zed@${snapshotOf ?? "unknown"}, not ` +
+        `zed@${zedSha.slice(0, 7)}; ${incomplete.length} crates missing it ` +
+        `start ${plan.version} with the rest`,
+    );
+  return plan;
+}
+
+/**
+ * Whether to resume `<base>.<highest>` or start the next patch. Resuming is
+ * right only when crates lack that version and it was cut from the Zed
+ * revision being published now (`snapshotOf` is the abbreviated revision the
+ * published description names).
+ */
+function planVersion(
+  base: string,
+  highest: number,
+  missing: number,
+  snapshotOf: string | undefined,
+  zedSha: string,
+): { version: string; resuming: boolean } {
+  const sameRev =
+    snapshotOf !== undefined && snapshotOf.length >= 7 && zedSha.startsWith(snapshotOf);
+  if (missing > 0 && sameRev)
+    return { version: `${base}.${highest}`, resuming: true };
   return { version: `${base}.${highest + 1}`, resuming: false };
 }
 
@@ -2254,7 +2389,7 @@ async function main(argv: string[]): Promise<number> {
   const crates = selectCrates(ws);
   const next =
     args.version === undefined
-      ? await nextVersion(VERSION, crates)
+      ? await nextVersion(VERSION, crates, zedSha)
       : { version: args.version, resuming: false };
   const version = next.version;
   const width = Math.max(...crates.map((c) => c.name.length));

@@ -621,6 +621,18 @@
     },
     {
       "source": "ui",
+      "name": "live_region",
+      "classification": "component",
+      "registration": {
+        "status": "registered",
+        "descriptor": "LiveRegion",
+        "exports": [
+          "LiveRegion"
+        ]
+      }
+    },
+    {
+      "source": "ui",
       "name": "menu",
       "classification": "component",
       "registration": {
@@ -1733,6 +1745,12 @@
     },
     {
       "source": "story",
+      "name": "editor_diff",
+      "classification": "infrastructure",
+      "explanation": "The Editor Diff story lays out two Editors, registered by the Editor story, as a side-by-side diff; it adds no constructor."
+    },
+    {
+      "source": "story",
       "name": "empty",
       "classification": "component",
       "registration": {
@@ -1975,6 +1993,18 @@
     },
     {
       "source": "story",
+      "name": "live_region",
+      "classification": "component",
+      "registration": {
+        "status": "registered",
+        "descriptor": "LiveRegion",
+        "exports": [
+          "LiveRegion"
+        ]
+      }
+    },
+    {
+      "source": "story",
       "name": "menu",
       "classification": "component",
       "registration": {
@@ -2212,6 +2242,12 @@
           }
         ]
       }
+    },
+    {
+      "source": "story",
+      "name": "reveal_tab_focus",
+      "classification": "infrastructure",
+      "explanation": "The Reveal Tab Focus story demonstrates how gpui-kit scroll areas keep the focused control in view during keyboard navigation across existing components rather than a component constructor."
     },
     {
       "source": "story",

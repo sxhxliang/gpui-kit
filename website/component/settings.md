@@ -85,6 +85,22 @@ Settings::new("app-settings")
     ])
 ```
 
+### Sections
+
+With many pages, group them in the sidebar under headings with
+`SettingSection`. Pages added with `page` are listed without a heading. While
+searching, a heading is shown only if one of its pages matches.
+
+```rust
+Settings::new("app-settings")
+    .page(SettingPage::new("General"))
+    .section(
+        SettingSection::new("Editor")
+            .pages(vec![SettingPage::new("Font"), SettingPage::new("Theme")]),
+    )
+    .section(SettingSection::new("Network").page(SettingPage::new("Proxy")))
+```
+
 ### Selection While Searching
 
 Search keeps the current page selected while it contains matching settings.
@@ -96,6 +112,82 @@ is retained for when results return.
 
 Escape in the search box clears a non-empty query. With an empty query, Escape
 reaches the enclosing dialog or window.
+
+A settings view with a handful of pages may not need the search field. Leave it
+out with `searchable(false)`; focusing the settings' state then focuses the
+page list:
+
+```rust
+Settings::new("settings")
+    .searchable(false)
+    .pages(pages)
+```
+
+### Control from the Application
+
+The settings keep the page on display and the search to themselves. To open
+them at a page after they are shown, such as from a menu item or a shortcut,
+to search them from a command, or to read which page is on display, create a
+[SettingsState] and hand it to the settings:
+
+```rust
+use gpui_kit::component::setting::{SelectIndex, Settings, SettingsState};
+
+// When the view is created.
+let settings = cx.new(|cx| SettingsState::new(window, cx));
+
+// In render.
+Settings::new("app-settings")
+    .state(&settings)
+    .pages(vec![...])
+
+// Open the second page, scrolled to its third group.
+settings.update(cx, |state, cx| {
+    state.set_selected_index(SelectIndex { page_ix: 1, group_ix: Some(2) }, cx)
+});
+
+// Search, as if typed in the search box.
+settings.update(cx, |state, cx| state.set_query("font", window, cx));
+
+// The page on display.
+let page_ix = settings.read(cx).selected_index().page_ix;
+
+// Put the cursor in the search box: its focus handle is the state's.
+window.focus(&settings.focus_handle(cx), cx);
+```
+
+Indices are those of the pages and groups as added, whatever the search shows.
+With a state, `default_selected_index` is not used: select the page on the
+state instead.
+
+### Reveal an Item
+
+To open the settings at a specific setting, such as from a link, a command, or
+a notification, give the item an id and reveal it through the state:
+
+```rust
+SettingItem::new("Font Size", SettingField::number_input(...))
+    .id("font-size")
+
+settings.update(cx, |state, cx| state.reveal_item("font-size", cx));
+```
+
+The settings select the page holding the item, scroll the item into view, and
+tint it. The tint stays until the user clicks, scrolls, or presses a key in the
+settings, or for at most 10 seconds, then fades. Those 10 seconds start only
+once the window is active, so settings opened behind another window keep the
+tint until the user comes to them.
+
+A search that hides the item is cleared. Keyboard focus stays where it is, so a
+reveal does not take typing away from another control; assistive technology
+announces the item's title instead. The request is carried out after the next
+render, so it can be made as soon as the state is created. An id that no item
+has is ignored.
+
+An id finds its item wherever it is, so items added for one platform or behind
+a feature flag do not change which item an id reveals. Keep ids unique across
+the settings. The id also keys the item's element, so its hover and focus
+state stay with it when items before it come and go.
 
 ### Group Variants
 
@@ -505,6 +597,7 @@ SettingItem::new(
 ## API Reference
 
 - [Settings]
+- [SettingsState]
 - [SettingPage]
 - [SettingGroup]
 - [SettingItem]
@@ -610,6 +703,7 @@ Settings::new("app-settings")
 ```
 
 [Settings]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.Settings.html
+[SettingsState]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingsState.html
 [SettingPage]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingPage.html
 [SettingGroup]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingGroup.html
 [SettingItem]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingItem.html

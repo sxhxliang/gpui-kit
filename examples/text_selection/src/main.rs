@@ -9,6 +9,7 @@
 //!
 //! Run: `cargo run -p text_selection`
 
+extern crate gpui_kit as gpui;
 use gpui_kit::assets::Assets;
 use gpui_kit::component::{
     button::Button,
@@ -85,13 +86,13 @@ fn main() {
         gpui_kit::init(cx);
 
         let window_options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(800.), px(600.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(800.), px(600.)), cx)),
             ..Default::default()
         };
 
         gpui_kit::open_window(window_options, cx, |window, cx| {
             cx.new(|cx| ChatExample::new(window, cx))
         })
-        .expect("Failed to open window");
+        .detach_and_log_err(cx);
     });
 }

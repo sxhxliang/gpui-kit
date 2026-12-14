@@ -36,6 +36,20 @@ mod rendering {
 
     // A deliberate rendering defect: the production Checkbox keeps its state and
     // behavior, but its check-mark asset contains no path.
+    /// The output of a task the test has already run to completion, e.g. an
+    /// `open_window` request after `run_until_parked`.
+    fn ready<T: 'static>(task: gpui_kit::Task<T>) -> T {
+        use std::future::Future as _;
+        let mut task = std::pin::pin!(task);
+        match task
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        {
+            std::task::Poll::Ready(output) => output,
+            std::task::Poll::Pending => panic!("the task has not finished; run the executor first"),
+        }
+    }
+
     struct MissingCheck;
     impl AssetSource for MissingCheck {
         fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
@@ -76,23 +90,23 @@ mod rendering {
 
     fn checkbox_pixels(assets: Arc<dyn AssetSource>) -> Vec<u8> {
         let mut cx = context(assets);
-        let (handle, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    gpui_kit::WindowOptions {
-                        window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
-                            origin: Default::default(),
-                            size: size(px(80.), px(60.)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |_, cx| cx.new(|_| Checked),
-                )
-            })
-            .unwrap();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(
+                gpui_kit::WindowOptions {
+                    window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
+                        origin: Default::default(),
+                        size: size(px(80.), px(60.)),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| cx.new(|_| Checked),
+            )
+        });
+        cx.run_until_parked();
+        let (handle, _) = ready(opening).unwrap();
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("agree").checked(), Some(true));
@@ -247,27 +261,27 @@ mod rendering {
 
     fn pixels_detect_missing_input_text_even_when_value_is_correct() {
         let mut cx = context(Arc::new(Assets));
-        let (handle, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    gpui_kit::WindowOptions {
-                        window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
-                            origin: Default::default(),
-                            size: size(px(240.), px(70.)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| {
-                        cx.new(|cx| Editor {
-                            input: cx.new(|cx| InputState::new(window, cx)),
-                        })
-                    },
-                )
-            })
-            .unwrap();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(
+                gpui_kit::WindowOptions {
+                    window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
+                        origin: Default::default(),
+                        size: size(px(240.), px(70.)),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    cx.new(|cx| Editor {
+                        input: cx.new(|cx| InputState::new(window, cx)),
+                    })
+                },
+            )
+        });
+        cx.run_until_parked();
+        let (handle, _) = ready(opening).unwrap();
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
         let empty = cx.capture_screenshot(handle).unwrap();
@@ -408,14 +422,15 @@ mod rendering {
 
     fn gutter_baselines_stay_fixed_when_line_contents_change() {
         let mut cx = context(Arc::new(Assets));
-        let (handle, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             open_kit_window(Default::default(), cx, |window, cx| {
                 cx.new(|cx| GutterBaselineEditor {
                     state: cx.new(|cx| EditorState::new(window, cx).default_value("A\n\nA")),
                 })
             })
-            .unwrap()
         });
+        cx.run_until_parked();
+        let (handle, view) = ready(opening).unwrap();
         let handle = handle.into();
         let state = cx.update(|cx| view.read(cx).state.clone());
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
@@ -515,14 +530,15 @@ mod rendering {
 
     fn gutter_labels_ignore_body_decorations() {
         let mut cx = context(Arc::new(Assets));
-        let (handle, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             open_kit_window(Default::default(), cx, |_, cx| {
                 cx.new(|_| GutterLabels {
                     body_style: TextStyle::default(),
                 })
             })
-            .unwrap()
         });
+        cx.run_until_parked();
+        let (handle, view) = ready(opening).unwrap();
         let handle = handle.into();
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
@@ -588,23 +604,23 @@ mod rendering {
     fn ink_past_wrap_width(width: f32) -> usize {
         let mut cx = context(Arc::new(Assets));
         let window_width = width + WRAP_PAD * 2. + 60.;
-        let (handle, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    gpui_kit::WindowOptions {
-                        window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
-                            origin: Default::default(),
-                            size: size(px(window_width), px(260.)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |_, cx| cx.new(|_| Wrapped { width }),
-                )
-            })
-            .unwrap();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(
+                gpui_kit::WindowOptions {
+                    window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
+                        origin: Default::default(),
+                        size: size(px(window_width), px(260.)),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                move |_, cx| cx.new(|_| Wrapped { width }),
+            )
+        });
+        cx.run_until_parked();
+        let (handle, _) = ready(opening).unwrap();
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
         let image = cx.capture_screenshot(handle).unwrap();
@@ -615,6 +631,53 @@ mod rendering {
         (first..w)
             .filter(|&x| (0..h).any(|y| *image.get_pixel(x, y) != background))
             .count()
+    }
+
+    /// A 64x64 red PNG.
+    const RED_64: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdLep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC";
+
+    struct LoneImage;
+    impl Render for LoneImage {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let source = format!(
+                "<img src=\"{RED_64}\" height=\"40\">\n\nThe paragraph above has only a picture in it.\n\n<q>quotation</q>\n"
+            );
+            div()
+                .size_full()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .p(px(8.))
+                .child(TextView::markdown("lone-image", source))
+        }
+    }
+
+    /// A picture alone in its paragraph takes the `height` it is given, as it
+    /// does among words (#4426).
+    fn a_lone_image_takes_its_height() {
+        let mut cx = context(Arc::new(Assets));
+        let handle = open_window(&mut cx, (320., 200.), |_, _| LoneImage);
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        let image = cx.capture_screenshot(handle).unwrap();
+        if let Ok(path) = std::env::var("RENDERING_SAVE_LONE_IMAGE") {
+            image.save(path).unwrap();
+        }
+        let (w, h) = image.dimensions();
+        let scale = w as f32 / 320.;
+        let red_rows = (0..h)
+            .filter(|&y| {
+                (0..w).any(|x| {
+                    let p = image.get_pixel(x, y);
+                    p[0] > 200 && p[1] < 60 && p[2] < 60
+                })
+            })
+            .count() as f32;
+        assert!(
+            (red_rows / scale - 40.).abs() <= 1.,
+            "the picture is {}px high, not the 40px its height asks for",
+            red_rows / scale
+        );
     }
 
     fn wrapped_cjk_with_inline_code_stays_within_the_wrap_width() {
@@ -726,23 +789,23 @@ mod rendering {
             Theme::change(mode, None, cx);
             Theme::update(cx, |theme| theme.focus_ring = false);
         });
-        let (handle, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    gpui_kit::WindowOptions {
-                        window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
-                            origin: Default::default(),
-                            size: size(px(BUTTONS_SIZE.0), px(BUTTONS_SIZE.1)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |_, cx| cx.new(|_| Buttons),
-                )
-            })
-            .unwrap();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(
+                gpui_kit::WindowOptions {
+                    window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
+                        origin: Default::default(),
+                        size: size(px(BUTTONS_SIZE.0), px(BUTTONS_SIZE.1)),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| cx.new(|_| Buttons),
+            )
+        });
+        cx.run_until_parked();
+        let (handle, _) = ready(opening).unwrap();
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
         handle
@@ -933,23 +996,23 @@ mod rendering {
         window_size: (f32, f32),
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     ) -> gpui_kit::AnyWindowHandle {
-        let (handle, _) = cx
-            .update(|cx| {
-                gpui_kit::open_window(
-                    gpui_kit::WindowOptions {
-                        window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
-                            origin: Default::default(),
-                            size: size(px(window_size.0), px(window_size.1)),
-                        })),
-                        focus: false,
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |window, cx| cx.new(|cx| build(window, cx)),
-                )
-            })
-            .unwrap();
+        let opening = cx.update(|cx| {
+            gpui_kit::open_window(
+                gpui_kit::WindowOptions {
+                    window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds {
+                        origin: Default::default(),
+                        size: size(px(window_size.0), px(window_size.1)),
+                    })),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| build(window, cx)),
+            )
+        });
+        cx.run_until_parked();
+        let (handle, _) = ready(opening).unwrap();
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .unwrap();
         handle
@@ -1264,6 +1327,193 @@ mod rendering {
         }
     }
 
+    /// Columns for the header corner checks: `count` columns 100px wide,
+    /// with the first and last pinned when `fixed`.
+    struct Wide {
+        count: usize,
+        fixed: bool,
+    }
+    impl TableDelegate for Wide {
+        fn columns_count(&self, _: &App) -> usize {
+            self.count
+        }
+        fn rows_count(&self, _: &App) -> usize {
+            20
+        }
+        fn column(&self, ix: usize, _: &App) -> Column {
+            let column = Column::new(format!("column-{ix}"), format!("Col {ix}")).width(px(100.));
+            match (self.fixed, ix) {
+                (true, 0) => column.fixed_left(),
+                (true, ix) if ix + 1 == self.count => column.fixed_right(),
+                _ => column,
+            }
+        }
+        fn render_td(
+            &mut self,
+            row: usize,
+            col: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> impl IntoElement {
+            div().child(format!("{row}:{col}"))
+        }
+    }
+
+    struct WideTable {
+        table: Entity<TableState<Wide>>,
+    }
+    impl Render for WideTable {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .bg(cx.theme().background)
+                .p_4()
+                .child(div().h(px(140.)).child(DataTable::new(&self.table)))
+        }
+    }
+
+    /// A bordered table has rounded corners, so the header background must
+    /// stay inside them rather than paint square over the border, whichever
+    /// header part sits at a corner: the scrolling columns, scrolled or not,
+    /// pinned columns, or the row header cell (#4111).
+    fn header_background_follows_rounded_corners() {
+        let head = hsla(0., 0.8, 0.4, 1.);
+        let is_head = |[r, g, b]: [i32; 3]| r > 140 && g < 80 && b < 80;
+        let cases: [(&str, usize, bool, bool, Option<usize>); 5] = [
+            ("columns fit", 2, false, false, None),
+            ("columns overflow", 8, false, false, None),
+            ("columns scrolled", 8, false, false, Some(7)),
+            ("pinned columns", 8, true, false, Some(4)),
+            ("row header", 8, false, true, None),
+        ];
+        for (name, count, fixed, row_header, scroll_to) in cases {
+            let mut cx = context(Arc::new(Assets));
+            cx.update(|cx| {
+                Theme::change(ThemeMode::Light, None, cx);
+                Theme::update(cx, |theme| {
+                    theme.radius = px(8.);
+                    theme.tokens.table_head = head.into();
+                });
+            });
+            let state = Rc::new(std::cell::RefCell::new(None));
+            let handle = open_window(&mut cx, (320., 180.), {
+                let state = state.clone();
+                move |window, cx| {
+                    let table = cx.new(|cx| {
+                        TableState::new(Wide { count, fixed }, window, cx)
+                            .cell_selectable(row_header)
+                            .row_header(row_header)
+                    });
+                    *state.borrow_mut() = Some(table.clone());
+                    WideTable { table }
+                }
+            });
+            if let Some(col) = scroll_to {
+                let table = state.borrow().clone().unwrap();
+                cx.update_window(handle, |_, window, cx| {
+                    table.update(cx, |table, cx| table.scroll_to_col(col, cx));
+                    window.render_frame(cx);
+                    window.render_frame(cx);
+                })
+                .unwrap();
+            }
+            let bounds = table_bounds(&mut cx, handle);
+            let shot = Capture::take(&mut cx, handle);
+            let at = |x: Pixels, y: Pixels| shot.get_pixel(shot.device(x), shot.device(y));
+            let middle = at(bounds.center().x, bounds.top() + px(6.));
+            assert!(
+                is_head(middle),
+                "{name}: the header must paint the theme's head color, got {middle:?}"
+            );
+            let inset = px(1.5);
+            for (corner, x) in [
+                ("top-left", bounds.left() + inset),
+                ("top-right", bounds.right() - inset),
+            ] {
+                let pixel = at(x, bounds.top() + inset);
+                assert!(
+                    !is_head(pixel),
+                    "{name}: the header must not cover the {corner} rounded corner, got {pixel:?}"
+                );
+            }
+        }
+    }
+
+    struct Links;
+    impl Render for Links {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .p_4()
+                .child(TextView::markdown(
+                    "links",
+                    "GPUI Kit is a set of [UI components](https://github.com/longbridge/gpui-kit) \
+                    for building desktop apps with [GPUI](https://gpui.rs). Read the \
+                    [documentation](https://longbridge.github.io/gpui-kit) to get started.",
+                ))
+        }
+    }
+
+    impl Capture {
+        /// Device pixels painted close to `color`, in reading order.
+        fn pixels_like(&self, color: Rgba) -> Vec<(i32, i32)> {
+            let target = [color.r, color.g, color.b].map(|c| (c * 255.).round() as i32);
+            (0..self.height as i32)
+                .flat_map(|y| (0..self.width as i32).map(move |x| (x, y)))
+                .filter(|&(x, y)| distance(self.get_pixel(x, y), target) < 12)
+                .collect()
+        }
+    }
+
+    /// Pointing at a link lays it out in the theme's `link_hover` color, and
+    /// only that link: the others keep the link color.
+    fn hovering_a_link_takes_the_link_hover_color(mode: ThemeMode) {
+        let mut cx = context(Arc::new(Assets));
+        // Colors far apart from each other and from the text, so antialiased
+        // glyph edges cannot be mistaken for either.
+        let (link, link_hover) = (hsla(0.6, 0.9, 0.45, 1.), hsla(0., 0.9, 0.5, 1.));
+        cx.update(|cx| {
+            Theme::change(mode, None, cx);
+            Theme::update(cx, |theme| {
+                theme.link = link;
+                theme.link_hover = link_hover;
+            });
+            Theme::sync_base(cx);
+        });
+        let (link, link_hover) = (Rgba::from(link), Rgba::from(link_hover));
+        let handle = open_window(&mut cx, (560., 120.), |_, _| Links);
+        let idle = Capture::take(&mut cx, handle);
+        let idle_link = idle.pixels_like(link);
+        let idle_hover = idle.pixels_like(link_hover).len();
+        // The first link-colored pixel lies in the first link's first glyph.
+        let &(x, y) = idle_link
+            .first()
+            .expect("the links must paint in the link color");
+        let pointer = gpui_kit::point(
+            px(x as f32 / idle.scale() + 4.),
+            px(y as f32 / idle.scale() + 2.),
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(pointer, None, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        let hovered = Capture::take(&mut cx, handle);
+        let hovered_link = hovered.pixels_like(link).len();
+        assert!(
+            hovered.pixels_like(link_hover).len() > idle_hover,
+            "the link under the pointer must take the hover color ({mode:?})"
+        );
+        assert!(
+            hovered_link < idle_link.len() && hovered_link > 0,
+            "only the hovered link leaves the link color: {} of {} pixels remain ({mode:?})",
+            hovered_link,
+            idle_link.len()
+        );
+    }
+
     pub fn run() {
         println!("running gutter_lane_contains_digits_wider_than_plus");
         gutter_lane_contains_digits_wider_than_plus();
@@ -1285,6 +1535,14 @@ mod rendering {
         println!("running pixels_detect_missing_input_text_even_when_value_is_correct");
         pixels_detect_missing_input_text_even_when_value_is_correct();
         println!("passed pixels_detect_missing_input_text_even_when_value_is_correct");
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            println!("running hovering_a_link_takes_the_link_hover_color ({mode:?})");
+            hovering_a_link_takes_the_link_hover_color(mode);
+            println!("passed hovering_a_link_takes_the_link_hover_color ({mode:?})");
+        }
+        println!("running a_lone_image_takes_its_height");
+        a_lone_image_takes_its_height();
+        println!("passed a_lone_image_takes_its_height");
         println!("running wrapped_cjk_with_inline_code_stays_within_the_wrap_width");
         wrapped_cjk_with_inline_code_stays_within_the_wrap_width();
         println!("passed wrapped_cjk_with_inline_code_stays_within_the_wrap_width");
@@ -1310,6 +1568,9 @@ mod rendering {
             table_shows_keyboard_focus_only(focus_ring);
             println!("passed table_shows_keyboard_focus_only (focus_ring = {focus_ring})");
         }
-        println!("rendering: 16 passed (real offscreen renderer)");
+        println!("running header_background_follows_rounded_corners");
+        header_background_follows_rounded_corners();
+        println!("passed header_background_follows_rounded_corners");
+        println!("rendering: 17 passed (real offscreen renderer)");
     }
 }
