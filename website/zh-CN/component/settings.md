@@ -84,6 +84,20 @@ Settings::new("app-settings")
     ])
 ```
 
+### 分区
+
+页面较多时，可以用 `SettingSection` 在侧边栏中按标题分组。直接用 `page` 添加的页面没有标题。搜索时，只有当分区中有页面匹配时才显示它的标题。
+
+```rust
+Settings::new("app-settings")
+    .page(SettingPage::new("General"))
+    .section(
+        SettingSection::new("Editor")
+            .pages(vec![SettingPage::new("Font"), SettingPage::new("Theme")]),
+    )
+    .section(SettingSection::new("Network").page(SettingPage::new("Proxy")))
+```
+
 ### 搜索时的选择行为
 
 搜索时，如果当前页面仍包含匹配的设置项，就保留当前页面；否则选择第一个匹配页面。
@@ -92,6 +106,68 @@ Settings::new("app-settings")
 没有匹配结果时不显示页面内容，并暂存选择，供结果恢复时使用。
 
 在搜索框中按 Escape 会清空非空查询；查询为空时，Escape 会继续传给外层的 Dialog 或窗口。
+
+页面很少的设置界面可能不需要搜索框，可以用 `searchable(false)` 去掉它；此时聚焦设置界面的 state 会聚焦页面列表：
+
+```rust
+Settings::new("settings")
+    .searchable(false)
+    .pages(pages)
+```
+
+### 由应用控制
+
+设置界面自己保存当前页面和搜索内容。若要在显示之后打开到某个页面（例如从菜单项或快捷键）、
+从命令发起搜索，或读取当前显示的页面，可以创建一个 [SettingsState] 并交给设置界面：
+
+```rust
+use gpui_kit::component::setting::{SelectIndex, Settings, SettingsState};
+
+// 创建 view 时。
+let settings = cx.new(|cx| SettingsState::new(window, cx));
+
+// 在 render 中。
+Settings::new("app-settings")
+    .state(&settings)
+    .pages(vec![...])
+
+// 打开第二个页面，并滚动到它的第三个分组。
+settings.update(cx, |state, cx| {
+    state.set_selected_index(SelectIndex { page_ix: 1, group_ix: Some(2) }, cx)
+});
+
+// 搜索，与在搜索框中输入相同。
+settings.update(cx, |state, cx| state.set_query("font", window, cx));
+
+// 当前显示的页面。
+let page_ix = settings.read(cx).selected_index().page_ix;
+
+// 把光标放进搜索框：state 的 focus handle 就是搜索框的。
+window.focus(&settings.focus_handle(cx), cx);
+```
+
+索引按页面和分组的添加顺序计算，与搜索结果无关。
+使用 state 时不会使用 `default_selected_index`，请改为在 state 上选择页面。
+
+### 定位到设置项
+
+若要从链接、命令或通知打开设置并定位到某个设置项，可以给该设置项一个 id，再通过 state 定位：
+
+```rust
+SettingItem::new("Font Size", SettingField::number_input(...))
+    .id("font-size")
+
+settings.update(cx, |state, cx| state.reveal_item("font-size", cx));
+```
+
+设置界面会选中该设置项所在的页面，把它滚动到可见位置，并加上底色。用户在设置界面内点击、滚动或按键后，底色淡出；否则最多保留 10 秒。
+这 10 秒从窗口激活时才开始计算，因此在其他窗口后面打开的设置界面，会一直保留底色，直到用户切换过来。
+
+若当前搜索隐藏了该设置项，搜索会被清空。键盘焦点保持不变，不会打断用户在其他控件中的输入；辅助技术会改为播报该设置项的标题。
+请求在下一次渲染之后执行，因此创建 state 后即可调用。没有设置项使用的 id 会被忽略。
+
+id 不依赖设置项的位置，因此只在某个平台或某个功能开关下加入的设置项，不会改变一个 id 定位到的设置项。
+请在整个设置界面内保持 id 唯一。id 也是设置项元素的标识，前面的设置项增删时，它的悬停和焦点状态会随之保留。
 
 ### 分组样式
 
@@ -477,6 +553,7 @@ SettingItem::new(
 ## API 参考
 
 - [Settings]
+- [SettingsState]
 - [SettingPage]
 - [SettingGroup]
 - [SettingItem]
@@ -582,6 +659,7 @@ Settings::new("app-settings")
 ```
 
 [Settings]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.Settings.html
+[SettingsState]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingsState.html
 [SettingPage]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingPage.html
 [SettingGroup]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingGroup.html
 [SettingItem]: https://docs.rs/gpui-component/latest/gpui_component/setting/struct.SettingItem.html

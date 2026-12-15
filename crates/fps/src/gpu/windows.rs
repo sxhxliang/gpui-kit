@@ -30,9 +30,8 @@ const PDH_SUCCESS: u32 = 0;
 const ENGINE_TYPE: &str = "engtype_";
 
 pub(super) struct Probe {
-    // Store the opaque handles as addresses so the probe can stay Send.
-    query: usize,
-    counter: usize,
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
     /// How every instance name this process owns opens, as in `pid_4242_`.
     owner: String,
     /// Reused across samples so a reading twice a second does not reallocate.
@@ -42,6 +41,10 @@ pub(super) struct Probe {
     /// the non-`Send` pointers in `PDH_FMT_COUNTERVALUE_ITEM_W` between calls.
     buffer: Vec<u64>,
 }
+
+// SAFETY: The PDH query and counter handles are owned exclusively by this
+// `Probe`, accessed only through `&mut self`, and closed once in `Drop`.
+unsafe impl Send for Probe {}
 
 impl Probe {
     pub(super) fn new() -> Option<Self> {
@@ -54,26 +57,24 @@ impl Probe {
         }
 
         let mut probe = Self {
-            query: query.0.expose_provenance(),
-            counter: 0,
+            query,
+            counter: PDH_HCOUNTER::default(),
             owner: format!("pid_{}_", std::process::id()),
             buffer: Vec::new(),
         };
         // SAFETY: the query was just opened, and is closed by `Drop` either way.
-        let mut counter = PDH_HCOUNTER::default();
-        let added = unsafe { PdhAddEnglishCounterW(query, COUNTER_PATH, 0, &mut counter) };
+        let added =
+            unsafe { PdhAddEnglishCounterW(probe.query, COUNTER_PATH, 0, &mut probe.counter) };
         if added != PDH_SUCCESS {
             return None;
         }
-
-        probe.counter = counter.0.expose_provenance();
 
         // Utilization is a rate, so it is the difference between two
         // collections. This one is the baseline the first sample subtracts
         // from; without it that sample would read zero.
         //
         // SAFETY: the query is live.
-        unsafe { PdhCollectQueryData(query) };
+        unsafe { PdhCollectQueryData(probe.query) };
         Some(probe)
     }
 
@@ -83,7 +84,7 @@ impl Probe {
     /// process' engines are summed, since it can be on several at once.
     pub(super) fn sample(&mut self) -> Option<f32> {
         // SAFETY: the query is live until `Drop`.
-        if unsafe { PdhCollectQueryData(self.query_handle()) } != PDH_SUCCESS {
+        if unsafe { PdhCollectQueryData(self.query) } != PDH_SUCCESS {
             return None;
         }
 
@@ -103,14 +104,6 @@ impl Probe {
         busy.into_values().reduce(f64::max).map(|busy| busy as f32)
     }
 
-    fn query_handle(&self) -> PDH_HQUERY {
-        PDH_HQUERY(std::ptr::with_exposed_provenance_mut(self.query))
-    }
-
-    fn counter_handle(&self) -> PDH_HCOUNTER {
-        PDH_HCOUNTER(std::ptr::with_exposed_provenance_mut(self.counter))
-    }
-
     /// Reads the formatted counter array, growing the buffer to whatever PDH
     /// asks for. The first call reports the size it needs, which changes as
     /// processes come and go.
@@ -120,13 +113,7 @@ impl Probe {
         // SAFETY: passing no buffer asks for the required size, which PDH
         // reports through `PDH_MORE_DATA`.
         let sized = unsafe {
-            PdhGetFormattedCounterArrayW(
-                self.counter_handle(),
-                PDH_FMT_DOUBLE,
-                &mut bytes,
-                &mut count,
-                None,
-            )
+            PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None)
         };
         if sized != PDH_MORE_DATA || bytes == 0 {
             return None;
@@ -146,7 +133,7 @@ impl Probe {
         // can write both the array and the names that follow it.
         let read = unsafe {
             PdhGetFormattedCounterArrayW(
-                self.counter_handle(),
+                self.counter,
                 PDH_FMT_DOUBLE,
                 &mut bytes,
                 &mut count,
@@ -183,6 +170,6 @@ impl Drop for Probe {
     fn drop(&mut self) {
         // SAFETY: the query was opened in `new` and is closed exactly once.
         // Closing it also releases the counter added to it.
-        unsafe { PdhCloseQuery(self.query_handle()) };
+        unsafe { PdhCloseQuery(self.query) };
     }
 }

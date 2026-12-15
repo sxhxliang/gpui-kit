@@ -39,6 +39,8 @@ mod diff;
 mod disclosure;
 #[cfg(all(feature = "test-support", feature = "component"))]
 mod dock;
+#[cfg(all(feature = "driver", feature = "component"))]
+mod driver;
 #[cfg(all(feature = "test-support", feature = "component"))]
 mod environment;
 #[cfg(feature = "test-support")]
@@ -52,8 +54,12 @@ mod input_focus;
 mod interactions;
 #[cfg(feature = "test-support")]
 mod lifecycle;
+#[cfg(all(feature = "test-support", feature = "gpui-fast", feature = "component"))]
+mod live_region;
 #[cfg(all(feature = "test-support", feature = "component"))]
 mod menu;
+#[cfg(all(feature = "test-support", feature = "gpui-fast", feature = "component"))]
+mod menu_a11y;
 #[cfg(all(feature = "test-support", feature = "component"))]
 mod overlays;
 #[cfg(all(feature = "test-support", feature = "component"))]

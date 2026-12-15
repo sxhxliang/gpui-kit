@@ -13,6 +13,7 @@
 //!
 //! Run: `cargo run -p markdown_table`
 
+extern crate gpui_kit as gpui;
 use gpui_kit::assets::Assets;
 use gpui_kit::component::{
     button::Button,
@@ -133,7 +134,7 @@ fn main() {
             .and_then(|w| w.parse().ok())
             .unwrap_or(900.);
         let window_options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(width), px(700.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(width), px(700.)), cx)),
             ..Default::default()
         };
 
@@ -142,6 +143,6 @@ fn main() {
                 mode: TableMode::initial(),
             })
         })
-        .expect("Failed to open window");
+        .detach_and_log_err(cx);
     });
 }

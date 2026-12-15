@@ -6,6 +6,7 @@ mod components;
 mod palette;
 mod syntect_highlighter;
 
+use gpui::TaskExt as _;
 use gpui::{
     AnyElement, App, AppContext as _, Application, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window,
@@ -735,13 +736,13 @@ pub fn run(app: Application, component: impl Into<String>) {
             .expect("failed to load gpui-base example font");
         let options = WindowOptions {
             #[cfg(not(target_family = "wasm"))]
-            window_bounds: Some(WindowBounds::centered(size(px(840.), px(640.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(840.), px(640.)), cx)),
             ..WindowOptions::default()
         };
         cx.open_window(options, move |window, cx| {
             cx.new(|cx| BaseShowcase::new(component, window, cx))
         })
-        .expect("failed to open gpui-base example window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }
@@ -762,7 +763,7 @@ pub fn run_embedded(app: Application, component: impl Into<String>) -> gpui::App
         cx.open_window(WindowOptions::default(), move |window, cx| {
             cx.new(|cx| BaseShowcase::new(component, window, cx))
         })
-        .expect("failed to open gpui-base example window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     })
 }

@@ -1435,6 +1435,26 @@ available to a script; the script re-derives them with `when`.
 `on_scroll_wheel` and `on_pinch` are GPUI's own `InteractiveElement` builders, installed
 together by `materialize::with_input_handlers`.
 
+`on_window_mouse_move` and `on_window_mouse_up(button, …)` are installed there
+too, for a drag that leaves its element. GPUI's element listeners only hear
+what lands on the element's hitbox, so these register `Window::on_mouse_event`
+from a canvas child while painting, in the capture phase. They only observe:
+the element under the pointer still gets the event even when it stops
+propagation, and a `cx.stop_propagation()` in these handlers is undone. A move
+carries `pressed_button` while a button is held, so a drag released where no
+event reached the window ends on the next move.
+
+```js
+div()
+  .on_mouse_down("left", (e, cx) => this.startDrag(e, cx))
+  .on_window_mouse_move((e, cx) => {
+    if (!this.dragging) return;
+    if (e.pressed_button !== "left") return this.cancelDrag(cx);
+    this.dragTo(e.position, cx);
+  })
+  .on_window_mouse_up("left", (e, cx) => this.endDrag(e, cx));
+```
+
 ```js
 div()
   .track_focus(this.handle)
@@ -2024,6 +2044,17 @@ cross-language mapping is both expensive and lossy, and they are exactly the
 part that belongs in Rust (§3). An editor should be exposed through a narrow
 "here is the text, here is the language, here is the read-only flag" interface
 instead.
+
+The catalog's `EditorState` is that interface. Beyond the text and the
+language it reads the text (`value()`), reads, sets and replaces the selection
+in UTF-16 offsets (`selected_range()`, `set_selected_range(range)`,
+`replace(text)`, the same names `InputState` and `TextareaState` use), and
+switches soft wrap and the indent in place (`set_soft_wrap(wrap)`,
+`set_tab_size(tab_size, hard_tabs?)` with 1 to 16 whole columns), keeping the
+text and the selection. These are the options a script editor needs to follow
+a file's style and to format a selection, the same set Monaco's `tabSize`,
+`insertSpaces`, `wordWrap`, `getSelection`, `setSelection` and `executeEdits`
+cover.
 
 ### 14.3 The binding table, for registered components only
 
@@ -3216,11 +3247,19 @@ directory with no manifest, which has no `id` to use.
 ### 18.3 Authority travels with the code, not with the moment
 
 Each loaded plugin holds a `Policy` — its grant, its storage, its native modules —
-built once from its manifest at load. The policy rides on the **call frame**
-(`scope::Frame`), so every call to `fs` or `localStorage` answers with the
-grant of whichever plugin owns the code that is running. Two plugins loaded at
-once hold two different grants at the same time, and neither can see the other's
-files.
+built once at load from its manifest and the manager's host modules. The policy
+rides on the **call frame** (`scope::Frame`), so every call to `fs` or
+`localStorage` answers with the grant of whichever plugin owns the code that is
+running. Two plugins loaded at once hold two different grants at the same time,
+and neither can see the other's files.
+
+`PluginManager::with_host_module` adds a host module to the manager; calling it
+once per module is the whole builder. Every plugin that manager loads can import
+every module added, whatever its manifest declares: host modules are
+host-granted API, not a manifest permission, so a manifest neither lists nor
+limits them. Modules stay with their manager, so one host's modules do not reach
+another manager's plugins; a host that needs a different set per plugin builds
+one manager per set.
 
 This replaced a single process-wide slot with a guard installed around each call
 into a plugin. The guard could not be made correct, and the reason is worth

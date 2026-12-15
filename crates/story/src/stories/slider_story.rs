@@ -3,7 +3,7 @@ use gpui_kit::component::{
     button::Button,
     clipboard::Clipboard,
     h_flex,
-    slider::{Slider, SliderEvent, SliderScale, SliderState, SliderValue},
+    slider::{Slider, SliderEvent, SliderState, SliderValue, ValueMapping},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,6 +11,36 @@ use gpui_kit::*;
 use serde::Deserialize;
 
 use crate::{section, story_toolbar_group};
+
+const DB_MIN: f32 = -60.;
+const DB_MAX: f32 = 6.;
+/// Where 0 dB sits on the track: the lower range is compressed so 0 dB has
+/// more travel than the boost above it.
+const DB_ZERO_POSITION: f32 = 0.8;
+
+fn db_to_norm(db: f32) -> f32 {
+    if db <= 0. {
+        DB_ZERO_POSITION * (1. - (-db / -DB_MIN).sqrt())
+    } else {
+        DB_ZERO_POSITION + (1. - DB_ZERO_POSITION) * db / DB_MAX
+    }
+}
+
+fn norm_to_db(position: f32) -> f32 {
+    if position <= DB_ZERO_POSITION {
+        DB_MIN * (1. - position / DB_ZERO_POSITION).powi(2)
+    } else {
+        DB_MAX * (position - DB_ZERO_POSITION) / (1. - DB_ZERO_POSITION)
+    }
+}
+
+fn format_db(db: f32) -> String {
+    if db <= DB_MIN {
+        "-∞ dB".to_string()
+    } else {
+        format!("{db:.1} dB")
+    }
+}
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = slider_story, no_json)]
@@ -26,6 +56,8 @@ pub struct SliderStory {
     slider_hsl: [Entity<SliderState>; 4],
     slider_hsl_value: Hsla,
     slider_logarithmic: Entity<SliderState>,
+    slider_db: Entity<SliderState>,
+    output_db: f32,
     slider_reverse: Entity<SliderState>,
     slider_duration: Entity<SliderState>,
     duration_months: f32,
@@ -108,7 +140,16 @@ impl SliderStory {
                 .max(4.0)
                 .default_value(1.0)
                 .step(0.05)
-                .scale(SliderScale::Logarithmic)
+                .mapping(ValueMapping::Logarithmic)
+        });
+
+        let slider_db = cx.new(|_| {
+            SliderState::new()
+                .min(DB_MIN)
+                .max(DB_MAX)
+                .step(0.)
+                .default_value(0.)
+                .mapping(ValueMapping::custom(db_to_norm, norm_to_db))
         });
 
         let slider_reverse = cx.new(|_| {
@@ -171,6 +212,12 @@ impl SliderStory {
                     cx.notify();
                 }
             }),
+            cx.subscribe(&slider_db, |this, _, event: &SliderEvent, cx| {
+                if let SliderEvent::Change(value) = event {
+                    this.output_db = value.start();
+                    cx.notify();
+                }
+            }),
         ];
 
         _subscritions.extend(
@@ -207,6 +254,8 @@ impl SliderStory {
             slider_hsl,
             slider_hsl_value: gpui_kit::red(),
             slider_logarithmic,
+            slider_db,
+            output_db: 0.,
             slider_reverse,
             slider_duration,
             duration_months: 5.,
@@ -278,7 +327,11 @@ impl Render for SliderStory {
                                             .child(format!("{}", self.slider1_value)),
                                     ),
                             )
-                            .child(Slider::new(&self.slider1).disabled(self.disabled)),
+                            .child(
+                                Slider::new(&self.slider1)
+                                    .accessibility_label("Output volume")
+                                    .disabled(self.disabled),
+                            ),
                     ),
             )
             .child(
@@ -305,7 +358,11 @@ impl Render for SliderStory {
                                             .child(format!("${}", self.slider3.read(cx).value())),
                                     ),
                             )
-                            .child(Slider::new(&self.slider3).disabled(self.disabled)),
+                            .child(
+                                Slider::new(&self.slider3)
+                                    .accessibility_label("Price range")
+                                    .disabled(self.disabled),
+                            ),
                     ),
             )
             .child(
@@ -334,6 +391,7 @@ impl Render for SliderStory {
                             )
                             .child(
                                 Slider::new(&self.slider_reverse)
+                                    .accessibility_label("Storage remaining")
                                     .horizontal()
                                     .reverse()
                                     .disabled(self.disabled),
@@ -365,7 +423,9 @@ impl Render for SliderStory {
                                 v_flex()
                                     .px_4()
                                     .child(
-                                        Slider::new(&self.slider_duration).disabled(self.disabled),
+                                        Slider::new(&self.slider_duration)
+                                            .accessibility_label("Duration (months)")
+                                            .disabled(self.disabled),
                                     )
                                     .child(div().relative().w_full().h(px(34.)).children(
                                         (0..=12).map(|month| {
@@ -454,7 +514,11 @@ impl Render for SliderStory {
                                             )),
                                     ),
                             )
-                            .child(Slider::new(&self.slider_temperature).disabled(self.disabled)),
+                            .child(
+                                Slider::new(&self.slider_temperature)
+                                    .accessibility_label("Color temperature")
+                                    .disabled(self.disabled),
+                            ),
                     ),
             )
             .child(
@@ -485,6 +549,7 @@ impl Render for SliderStory {
                             .justify_center()
                             .child(
                                 Slider::new(&self.slider_hsl[0])
+                                    .accessibility_label("Hue")
                                     .vertical()
                                     .disabled(self.disabled),
                             )
@@ -503,6 +568,7 @@ impl Render for SliderStory {
                             .justify_center()
                             .child(
                                 Slider::new(&self.slider_hsl[1])
+                                    .accessibility_label("Saturation")
                                     .vertical()
                                     .disabled(self.disabled),
                             )
@@ -521,6 +587,7 @@ impl Render for SliderStory {
                             .justify_center()
                             .child(
                                 Slider::new(&self.slider_hsl[2])
+                                    .accessibility_label("Lightness")
                                     .vertical()
                                     .disabled(self.disabled),
                             )
@@ -539,6 +606,7 @@ impl Render for SliderStory {
                             .justify_center()
                             .child(
                                 Slider::new(&self.slider_hsl[3])
+                                    .accessibility_label("Alpha")
                                     .vertical()
                                     .disabled(self.disabled),
                             )
@@ -552,7 +620,7 @@ impl Render for SliderStory {
             )
             .child(
                 section("Playback speed")
-                    .description("Logarithmic scales provide finer control near common values.")
+                    .description("Logarithmic mappings provide finer control near common values.")
                     .w_128()
                     .items_center()
                     .child(
@@ -571,6 +639,31 @@ impl Render for SliderStory {
                             )
                             .child(
                                 Slider::new(&self.slider_logarithmic)
+                                    .accessibility_label("Speed")
+                                    .horizontal()
+                                    .disabled(self.disabled),
+                            ),
+                    ),
+            )
+            .child(
+                section("Output level")
+                    .description("A dB fader from silence to +6 dB, with finer travel around 0 dB.")
+                    .w_128()
+                    .items_center()
+                    .child(
+                        v_flex()
+                            .w(px(360.))
+                            .gap_4()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(div().font_medium().child("Level"))
+                                    .child(format_db(self.output_db)),
+                            )
+                            .child(
+                                Slider::new(&self.slider_db)
+                                    .accessibility_label("Level")
                                     .horizontal()
                                     .disabled(self.disabled),
                             ),

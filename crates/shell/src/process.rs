@@ -417,7 +417,7 @@ fn resume_suspended_process(process_id: u32) -> Result<(), String> {
         if resumed == u32::MAX {
             return Err(format!(
                 "resuming the suspended Windows thread failed: {}",
-                std::io::Error::last_os_error()
+                windows::core::Error::from_thread()
             ));
         }
         Ok(())
